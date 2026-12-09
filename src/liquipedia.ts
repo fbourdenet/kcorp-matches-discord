@@ -8,8 +8,17 @@ import type { GameId, Match, Tournament } from './types.ts';
 const REQUEST_INTERVAL_MS = 30_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
+const MATCH_CARD_SELECTOR = '.match-ticker-card, .match-info.match-info--vertical';
+const OPPONENT_ROW_SELECTOR = '.match-ticker-card__opponent, .match-info-opponent-row';
+const TOURNAMENT_LINK_SELECTOR =
+  '.match-ticker-card-tournament-name a, .match-info-tournament-name a';
 
 function readTeam(row: Cheerio<Element>): string | null {
+  const teamName = row.find('.block-team .team-name').first();
+  if (teamName.length > 0) {
+    return teamName.text().trim() || null;
+  }
+
   const name = row.find('.block-team span.name');
   const link = name.find('a');
 
@@ -17,7 +26,7 @@ function readTeam(row: Cheerio<Element>): string | null {
 }
 
 function readTeams(matchInfo: Cheerio<Element>): { teamLeft: string; teamRight: string } | null {
-  const rows = matchInfo.find('.match-info-opponent-row');
+  const rows = matchInfo.find(OPPONENT_ROW_SELECTOR);
   const teamLeft = readTeam(rows.eq(0));
   const teamRight = readTeam(rows.eq(1));
 
@@ -25,7 +34,7 @@ function readTeams(matchInfo: Cheerio<Element>): { teamLeft: string; teamRight: 
 }
 
 function readTournament(matchInfo: Cheerio<Element>): Tournament {
-  const link = matchInfo.find('.match-info-tournament-name a');
+  const link = matchInfo.find(TOURNAMENT_LINK_SELECTOR).first();
   const href = link.attr('href');
 
   return {
@@ -49,10 +58,11 @@ function readDate(matchInfo: Cheerio<Element>): Date | null {
 /**
  * Extracts the matches scheduled in the 24 hours after `from`.
  *
- * A team page shows its upcoming matches in a carousel, one `.carousel-item`
- * per match, under an "Upcoming Matches" heading. A page with no upcoming match
- * has neither, so a heading with no item means the markup changed. It throws
- * then, or the post would say there is no match. tests/fixtures holds real pages.
+ * A team page shows its upcoming matches in a carousel, one `.match-ticker-card`
+ * per match (formerly `.match-info--vertical`), under an "Upcoming Matches"
+ * heading. A page with no upcoming match has neither. A heading with no readable
+ * card means the markup changed, so it throws instead of posting no matches.
+ * The tests/fixtures directory holds real pages in both markups.
  *
  * It is a 24 h window, not a calendar day. The post goes out in the morning, so
  * a match at 00:30 tonight belongs in it, and one at 03:00 this morning is over.
@@ -61,21 +71,24 @@ export function parseMatches(html: string, game: GameId, from: Date): Match[] {
   const $ = cheerio.load(html);
   const matches: Match[] = [];
   const items = $('.carousel .carousel-content .carousel-item').toArray();
-
-  if (items.length === 0 && $('#Upcoming_Matches').length > 0) {
-    throw new Error('Section Upcoming Matches illisible, le HTML de Liquipedia a changé.');
-  }
+  let readableCards = 0;
 
   for (const item of items) {
-    const matchInfo = $(item).find('.match-info.match-info--vertical');
+    const matchInfo = $(item).find(MATCH_CARD_SELECTOR).first();
     const teams = readTeams(matchInfo);
     const date = readDate(matchInfo);
+
+    if (teams) readableCards++;
 
     if (!teams || !date || date < from || date.getTime() >= from.getTime() + WINDOW_MS) {
       continue;
     }
 
     matches.push({ ...teams, tournament: readTournament(matchInfo), date, game });
+  }
+
+  if (readableCards === 0 && $('#Upcoming_Matches').length > 0) {
+    throw new Error('Section Upcoming Matches illisible, le HTML de Liquipedia a changé.');
   }
 
   return matches;

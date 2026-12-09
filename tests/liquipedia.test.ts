@@ -22,6 +22,17 @@ interface ItemOptions {
   withLink?: boolean;
 }
 
+function team(name: string, shortName: string, href: string | null): string {
+  const content = [
+    `<div class="team-shortname">${shortName}</div>`,
+    `<div class="team-bracketname">${name}</div>`,
+    `<div class="team-name">${name}</div>`,
+  ].join('');
+  const link = href ? `<a href="${href}">${content}</a>` : content;
+
+  return `<span class="name team-name-dynamic">${link}</span>`;
+}
+
 function item(options: ItemOptions = {}): string {
   const {
     timestamp = unix('2026-09-24T10:00:00.000Z'),
@@ -31,31 +42,41 @@ function item(options: ItemOptions = {}): string {
     withLink = true,
   } = options;
 
-  const left = withLink ? `<a href="/leagueoflegends/Karmine_Corp">${leftName}</a>` : leftName;
-  const right = withLink ? `<a href="/leagueoflegends/G2_Esports">${rightName}</a>` : rightName;
+  const left = team(leftName, 'KC', withLink ? '/leagueoflegends/Karmine_Corp' : null);
+  const right = team(rightName, 'G2', withLink ? '/leagueoflegends/G2_Esports' : null);
   const timer = withTimer
     ? `<span class="timer-object" data-timestamp="${timestamp}">countdown</span>`
     : '';
 
   return `
     <div class="carousel-item">
-      <div class="match-info match-info--vertical">
-        <div class="match-info-opponent-row">
-          <span class="block-team"><span class="name">${left}</span></span>
+      <div class="match-ticker-card">
+        <div class="match-ticker-card__header">
+          <span class="match-info-countdown">${timer}</span>
         </div>
-        <div class="match-info-opponent-row">
-          <span class="block-team"><span class="name">${right}</span></span>
+        <div class="match-ticker-card__opponents">
+          <div class="match-ticker-card__opponent">
+            <div class="block-team">${left}</div>
+            <div class="match-ticker-card__opponent-score"></div>
+          </div>
+          <div class="match-ticker-card__opponent">
+            <div class="block-team">${right}</div>
+            <div class="match-ticker-card__opponent-score"></div>
+          </div>
         </div>
-        <div class="match-info-tournament-name">
-          <a href="/leagueoflegends/LEC/2026/Summer/Playoffs#Playoffs">LEC 2026 Summer Playoffs</a>
+        <div class="match-ticker-card-tournament">
+          <span class="match-ticker-card-tournament-wrapper">
+            <span class="match-ticker-card-tournament-name">
+              <a href="/leagueoflegends/LEC/2026/Summer/Playoffs#Playoffs">LEC 2026 Summer Playoffs</a>
+            </span>
+          </span>
         </div>
-        ${timer}
       </div>
     </div>`;
 }
 
 function page(items: string): string {
-  return `<html><body><div class="carousel"><div class="carousel-content">${items}</div></div></body></html>`;
+  return `<html><body><h2 id="Upcoming_Matches">Upcoming Matches</h2><div class="carousel"><div class="carousel-content">${items}</div></div></body></html>`;
 }
 
 /**
@@ -68,6 +89,7 @@ function fixture(name: string): string {
 
 describe('parseMatches: real Liquipedia team pages', () => {
   const run = new Date('2026-10-26T07:00:00.000Z');
+  const currentRun = new Date('2027-01-15T18:00:00.000Z');
 
   it('a page with an upcoming match gives that match', () => {
     const match = first(parseMatches(fixture('karmine-corp-leagueoflegends'), GAME, run));
@@ -80,6 +102,21 @@ describe('parseMatches: real Liquipedia team pages', () => {
       'https://liquipedia.net/leagueoflegends/World_Championship/2026/Swiss_Stage#Middle_(1-1)',
     );
     assert.equal(match.date.toISOString(), '2026-10-26T18:00:00.000Z');
+  });
+
+  it('a current page with an upcoming match gives its full team names and tournament', () => {
+    const match = first(
+      parseMatches(fixture('karmine-corp-leagueoflegends-2026-12-09'), GAME, currentRun),
+    );
+
+    assert.equal(match.teamLeft, 'Karmine Corp');
+    assert.equal(match.teamRight, 'Movistar KOI');
+    assert.equal(match.tournament.name, 'LEC 2027 Winter');
+    assert.equal(
+      match.tournament.link,
+      'https://liquipedia.net/leagueoflegends/LEC/2027/Winter/Regular_Season#Week_1',
+    );
+    assert.equal(match.date.toISOString(), '2027-01-15T18:15:00.000Z');
   });
 
   it('a page with no upcoming match gives no match', () => {
@@ -129,5 +166,10 @@ describe('parseMatches: reading the match carousel of a Liquipedia team page', (
   it('a team name in plain text, with no link to its page, is still read', () => {
     const html = page(item({ withLink: false }));
     assert.equal(first(parseMatches(html, GAME, RUN)).teamRight, 'G2 Esports');
+  });
+
+  it('carousel items whose match card cannot be read fail the page', () => {
+    const html = page(item()).replaceAll('match-ticker-card', 'match-card');
+    assert.throws(() => parseMatches(html, GAME, RUN), /Upcoming Matches/);
   });
 });
