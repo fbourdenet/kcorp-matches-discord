@@ -25,7 +25,7 @@ Pour voir le payload sans poster, sans webhook mais avec `LIQUIPEDIA_USER_AGENT`
 DRY_RUN=1 npm start
 ```
 
-Pour viser une autre date, passée ou future, donne le début de la fenêtre de 24 heures. Une date seule vaut minuit UTC. `+02:00` est le décalage de Paris en heure d'été, `+01:00` en hiver.
+Pour viser une autre date, passée ou future, donne le début de la fenêtre de 24 heures. Une date seule vaut minuit UTC. Une heure sans décalage est refusée, pour ne pas dépendre du fuseau du serveur. `+02:00` est le décalage de Paris en heure d'été, `+01:00` en hiver.
 
 ```bash
 TARGET_DATE=2026-09-24T08:00:00+02:00 npm start

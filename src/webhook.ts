@@ -1,8 +1,12 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parisDay, parisTime } from './date.ts';
 import type { Embed, EmbedField, GameId, Match, WebhookPayload } from './types.ts';
 
 const MAX_FIELD_LENGTH = 1024;
 const COLOR_BLUE = 0x0099ff;
+const WEBHOOK_TIMEOUT_MS = 15_000;
+const MAX_RETRY_DELAY_MS = 30_000;
+const DEFAULT_RETRY_DELAY_MS = 2_000;
 
 /**
  * Served by GitHub from this repo, so it only shows once the repo is public and
@@ -21,11 +25,14 @@ const GAME_LABELS: Record<GameId, string> = {
 /**
  * Keeps a field value under the Discord limit, above which Discord rejects the
  * whole post. It cuts on the blank line between two matches, so a match is
- * never split.
+ * never split unless one match alone is longer than the limit.
  */
 function truncate(value: string): string {
   if (value.length <= MAX_FIELD_LENGTH) return value;
-  return `${value.slice(0, value.lastIndexOf('\n\n', MAX_FIELD_LENGTH - 2))}\n…`;
+
+  const cut = value.lastIndexOf('\n\n', MAX_FIELD_LENGTH - 2);
+  const head = cut > 0 ? value.slice(0, cut) : value.slice(0, MAX_FIELD_LENGTH - 2);
+  return `${head}\n…`;
 }
 
 /**
@@ -61,8 +68,9 @@ export function buildPayload(
   targetDate: Date,
 ): WebhookPayload {
   const day = parisDay(targetDate);
+  const isToday = day === parisDay(new Date());
   const embed: Embed = {
-    title: `Récap des matchs KC du ${day === parisDay(new Date()) ? 'jour' : day}`,
+    title: `Récap des matchs KC du ${isToday ? 'jour' : day}`,
     color: COLOR_BLUE,
     footer: { text: 'Source : Liquipedia (CC BY-SA 3.0)' },
     thumbnail: { url: KC_LOGO_URL },
@@ -73,7 +81,9 @@ export function buildPayload(
   };
 
   const notes: string[] = [];
-  if (matches.length === 0) notes.push("Aucun match trouvé pour aujourd'hui.");
+  if (matches.length === 0) {
+    notes.push(isToday ? "Aucun match trouvé pour aujourd'hui." : `Aucun match trouvé le ${day}.`);
+  }
   if (failures.length > 0) notes.push(`⚠️ Pages Liquipedia en échec : ${failures.join(', ')}.`);
 
   if (notes.length > 0) {
@@ -84,19 +94,44 @@ export function buildPayload(
 }
 
 /**
+ * Delay before the retry, read from Retry-After when Discord sends a number of
+ * seconds. Capped so a bad header cannot stall the daily run for hours.
+ */
+function retryDelayMs(response: Response): number {
+  const retryAfter = response.headers.get('retry-after');
+  if (retryAfter !== null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, MAX_RETRY_DELAY_MS);
+    }
+  }
+  return DEFAULT_RETRY_DELAY_MS;
+}
+
+/**
  * Posts the payload to a Discord webhook.
  *
- * shortcut: no retry. Ceiling: a Discord 5xx or 429 loses the post; run it again
- * by hand. Upgrade: honor Retry-After and retry once.
+ * Retries once on 429 or 5xx, honoring Retry-After. Each attempt times out
+ * after 15 s, so a stalled connection fails the run instead of hanging it.
  */
 export async function sendPayload(webhookUrl: string, payload: WebhookPayload): Promise<void> {
-  const response = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+    });
 
-  if (!response.ok) {
+    if (response.ok) return;
+
+    if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
+      const delay = retryDelayMs(response);
+      await response.text();
+      await sleep(delay);
+      continue;
+    }
+
     throw new Error(`Discord webhook ${response.status}: ${await response.text()}`);
   }
 }

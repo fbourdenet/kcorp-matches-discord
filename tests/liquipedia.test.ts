@@ -172,4 +172,14 @@ describe('parseMatches: reading the match carousel of a Liquipedia team page', (
     const html = page(item()).replaceAll('match-ticker-card', 'match-card');
     assert.throws(() => parseMatches(html, GAME, RUN), /Upcoming Matches/);
   });
+
+  it('a countdown missing its data-timestamp fails the page', () => {
+    const html = page(item()).replace('data-timestamp=', 'data-start=');
+    assert.throws(() => parseMatches(html, GAME, RUN), /Compte à rebours illisible/);
+  });
+
+  it('a countdown whose timer class changed fails the page', () => {
+    const html = page(item()).replaceAll('timer-object', 'timer-stamp');
+    assert.throws(() => parseMatches(html, GAME, RUN), /Compte à rebours illisible/);
+  });
 });

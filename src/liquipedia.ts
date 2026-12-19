@@ -56,13 +56,24 @@ function readDate(matchInfo: Cheerio<Element>): Date | null {
 }
 
 /**
+ * A card with a countdown element but no readable timestamp means the timer
+ * markup changed. Counting its teams as readable would hide the breakage.
+ */
+function hasUnreadableTimer(matchInfo: Cheerio<Element>, date: Date | null): boolean {
+  if (date) return false;
+  const countdown = matchInfo.find('.match-info-countdown').first();
+  return matchInfo.find('.timer-object').length > 0 || countdown.children().length > 0;
+}
+
+/**
  * Extracts the matches scheduled in the 24 hours after `from`.
  *
  * A team page shows its upcoming matches in a carousel, one `.match-ticker-card`
  * per match (formerly `.match-info--vertical`), under an "Upcoming Matches"
  * heading. A page with no upcoming match has neither. A heading with no readable
  * card means the markup changed, so it throws instead of posting no matches.
- * The tests/fixtures directory holds real pages in both markups.
+ * A countdown that cannot be read fails the page the same way. The
+ * tests/fixtures directory holds real pages in both markups.
  *
  * It is a 24 h window, not a calendar day. The post goes out in the morning, so
  * a match at 00:30 tonight belongs in it, and one at 03:00 this morning is over.
@@ -72,6 +83,7 @@ export function parseMatches(html: string, game: GameId, from: Date): Match[] {
   const matches: Match[] = [];
   const items = $('.carousel .carousel-content .carousel-item').toArray();
   let readableCards = 0;
+  let unreadableTimers = 0;
 
   for (const item of items) {
     const matchInfo = $(item).find(MATCH_CARD_SELECTOR).first();
@@ -79,12 +91,19 @@ export function parseMatches(html: string, game: GameId, from: Date): Match[] {
     const date = readDate(matchInfo);
 
     if (teams) readableCards++;
+    if (hasUnreadableTimer(matchInfo, date)) unreadableTimers++;
 
     if (!teams || !date || date < from || date.getTime() >= from.getTime() + WINDOW_MS) {
       continue;
     }
 
     matches.push({ ...teams, tournament: readTournament(matchInfo), date, game });
+  }
+
+  if (unreadableTimers > 0) {
+    throw new Error(
+      'Compte à rebours illisible dans Upcoming Matches, le HTML de Liquipedia a changé.',
+    );
   }
 
   if (readableCards === 0 && $('#Upcoming_Matches').length > 0) {
